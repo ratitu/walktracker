@@ -5,15 +5,23 @@ WalkTracker: Streamlit app that opens GPX files, shows route/elevation/difficult
 ## Run & test
 
 - App: `python3 -m streamlit run app.py` (serves on port 8501).
-- Tests: `QT_QPA_PLATFORM=offscreen MPLBACKEND=Agg python3 -m pytest -q` (21 tests). The env vars are required: cv2/matplotlib in this environment otherwise try to load the Qt xcb plugin and crash.
+- Tests: `QT_QPA_PLATFORM=offscreen MPLBACKEND=Agg python3 -m pytest -q` (36 tests). The env vars are required: cv2/matplotlib in this environment otherwise try to load the Qt xcb plugin and crash.
 - No lint/typecheck config exists. Verification = pytest + `python3 -m compileall -q tracker ui app.py`.
 - `tracker/video.py` sets `QT_QPA_PLATFORM=offscreen` and `MPLBACKEND=Agg` via `os.environ.setdefault` at import — keep those lines before any cv2/matplotlib import.
 
 ## Architecture
 
 - `app.py` builds 4 tabs → `ui/open_tab.py` (upload GPX), `ui/trips_tab.py` (library), `ui/stats_tab.py`, `ui/settings_tab.py`. Shared UI helpers in `ui/video_section.py`, `ui/maps.py`, `ui/widgets.py`.
-- Core logic in `tracker/`: `db.py` (SQLite), `service.py` (save trips, difficulty thresholds), `gpx_io.py` (parse/build GPX XML), `metrics.py`, `charts.py` (plotly), `elevation.py` (altitude enrichment), `video.py` (matplotlib MP4 renderer).
-- DB is `data/walktracker.db` — gitignored, auto-created by `db.ensure_db()`. Settings and trips live here.
+- Core logic in `tracker/`: `db.py` (storage layer), `service.py` (save trips, difficulty thresholds), `gpx_io.py` (parse/build GPX XML), `metrics.py`, `charts.py` (plotly), `elevation.py` (altitude enrichment), `video.py` (matplotlib MP4 renderer).
+- `tracker/db.py` is a storage abstraction: `_SQLiteStore` (default, writes `data/walktracker.db`) and `_SupabaseStore` (REST via `supabase-py`). Backend selected by env `WALKTRACKER_DB=local|supabase` (default `local`); Supabase config from `SUPABASE_URL`/`SUPABASE_ANON_KEY` env vars, falling back to Streamlit secrets. Same 10-function public API for both, so callers don't care which backend is active.
+- Local DB is `data/walktracker.db` — gitignored, auto-created by `db.ensure_db()`. Settings and trips live here.
+
+## Storage & deployment
+
+- Supabase needs the tables from `scripts/schema.sql` created once (paste into the Supabase SQL editor) — `supabase-py` can't run DDL. `ensure_db()` in supabase mode is a connectivity check that raises a clear error naming the missing-schema step.
+- Supabase `trips.points` is `jsonb` (the local DB stores `points_json` as text); `get_trip` normalizes both to a `points` list. `list_trips` orders `started_at DESC` with NULLs last on both backends.
+- Streamlit Community Cloud: repo dir is read-only + ephemeral, so SQLite won't persist there — use `WALKTRACKER_DB=supabase` + secrets. Deploy deps are in `requirements.txt` (numpy/scipy/matplotlib/opencv-python-headless/supabase) and apt deps in `packages.txt` (`ffmpeg`). `.streamlit/secrets.toml` is gitignored.
+- On Cloud, every session runs in a fresh container: uploaded files and rendered videos don't survive; persisted data lives only in Supabase. Single shared dataset (no auth/user_id yet).
 
 ## Gotchas
 
